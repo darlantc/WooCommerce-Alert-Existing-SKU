@@ -12,66 +12,101 @@ jQuery(document).ready(function($) {
     $('#sku-list')
         .append('<p>{reference}:</p>'.replace('{reference}', objectL10n.reference))
         .append('<ul id="list-ul"></ul>');
-    
-    function fillList (sku_list) {
+
+    /**
+     * Fill the SKU list with matching results
+     */
+    function fillList(sku_list) {
         $('#list-ul').html('');
         sku_list.forEach(function(entry) {
-            $('#list-ul').append('<li>&#x2713; ' + entry + '</li>')
+            $('#list-ul').append('<li>&#x2713; ' + entry + '</li>');
         });
         $('#sku-list').show();
     }
 
+    /**
+     * Show error message to user
+     */
+    function showError(message) {
+        var spanMessage = $('#sku-message');
+        spanMessage.removeClass('success');
+        spanMessage.addClass('error');
+        spanMessage.html('<strong>' + message + '</strong>');
+        $('#sku-loading').hide();
+        spanMessage.show();
+    }
+
+    /**
+     * AJAX function to search for existing SKU
+     */
     function ajaxSearchSku() {
         var spanMessage = $('#sku-message');
 
-         // Show the loaging image
+        // Show the loading image
         $('#sku-loading').show();
 
         var data = {
 	        action: 'waes_load_sku',
 	        postID: $('#post_ID').val(),
-	        newSKU: $('input[name="_sku"]').val()
+	        newSKU: $('input[name="_sku"]').val(),
+	        security: waesParams.nonce
 	    };
 
         $.ajax({
             type: 'POST',
-            url: ajaxurl,
+            url: waesParams.ajaxurl,
             data: data,
             dataType: 'json',
             success: function(response) {
+                // Handle wp_send_json_success response
+                if (response.success === true && response.data) {
+                    var data = response.data;
 
-                if (response['sku_list'].length > 0)
-                    fillList(response['sku_list']);
+                    if (data.sku_list && data.sku_list.length > 0) {
+                        fillList(data.sku_list);
+                    }
 
-                if ( response['valid'] == true ) {
-                    spanMessage.addClass('success');
-                    spanMessage.removeClass('error');
+                    if (data.valid === true) {
+                        spanMessage.addClass('success');
+                        spanMessage.removeClass('error');
+                    }
+                    else {
+                        spanMessage.removeClass('success');
+                        spanMessage.addClass('error');
+                    }
+                    spanMessage.html('<strong>' + data.message + '</strong>');
+                    // Hide the loading image and display the message
+                    $('#sku-loading').hide();
+                    spanMessage.show();
                 }
-                else {
-                    spanMessage.removeClass('success');
-                    spanMessage.addClass('error');
+                // Handle wp_send_json_error response
+                else if (response.success === false && response.data) {
+                    showError(response.data.message || 'Erro desconhecido');
                 }
-                spanMessage.html('<strong>' + response['message'] + '</strong>');
-                 // Hide the loading image and display the message
-                $('#sku-loading').hide();
-                spanMessage.show();
+            },
+            error: function(xhr, status, error) {
+                console.error('AJAX error:', error);
+                showError('Erro ao verificar o SKU. Por favor, tente novamente.');
             }
         });
     }
 
+    /**
+     * Bind event listeners to SKU field
+     */
     $('input[name="_sku"]').bind("paste keyup", function() {
         $('#sku-message').hide();
         $('#sku-list').hide();
-        
-        if ( $(this).val().length > 2 ) {
+
+        if ($(this).val().length > 2) {
             // If still waiting cancel
             if (searchDelay) {
                 window.clearTimeout(searchDelay);
                 delete searchDelay;
             }
 
-            // Start the search after 300 miliseconds
-            searchDelay = window.setTimeout(function (){
+            // Start the search after 300 milliseconds
+            searchDelay = window.setTimeout(function() {
     		    // Call the Search
     	    	ajaxSearchSku();
             }, 300);

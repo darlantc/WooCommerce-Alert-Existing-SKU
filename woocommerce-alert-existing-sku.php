@@ -30,10 +30,27 @@
  * **********************************************************************
  */
 
+// Define plugin constants
+if ( ! defined( 'WAES_VERSION' ) ) {
+    define( 'WAES_VERSION', '1.1.3' );
+}
+if ( ! defined( 'WAES_PLUGIN_DIR' ) ) {
+    define( 'WAES_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
+}
+if ( ! defined( 'WAES_PLUGIN_URL' ) ) {
+    define( 'WAES_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
+}
+
 /**
  * Check if WooCommerce is active
  */
-if ( in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins', get_option( 'active_plugins' ) ) ) ) { 
+if ( ! function_exists( 'waes_is_woocommerce_active' ) ) {
+    function waes_is_woocommerce_active() {
+        return class_exists( 'WooCommerce' );
+    }
+}
+
+if ( waes_is_woocommerce_active() ) {
     if ( ! class_exists( 'WooCommerceAlertExistingSKU' ) ) {
         /**
          * Localisation
@@ -43,26 +60,23 @@ if ( in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins', g
         class WooCommerceAlertExistingSKU {
             public function __construct() {
                 // called only after woocommerce has finished loading
-                add_action( 'woocommerce_init', array( &$this, 'woocommerce_loaded' ) );
-                
+                add_action( 'woocommerce_init', array( $this, 'woocommerce_loaded' ) );
+
                 /******************************
                 * Includes
                 ******************************/
-                include('includes/scripts.php'); // this controls all JS / CSS 
+                include( WAES_PLUGIN_DIR . 'includes/scripts.php' ); // this controls all JS / CSS
             }
-            
+
             /**
-             * Take care of anything that needs woocommerce to be loaded.  
+             * Take care of anything that needs woocommerce to be loaded.
              * For instance, if you need access to the $woocommerce global
              */
             public function woocommerce_loaded() {
                 /*************************************/
                 /* Adding AJAX function */
                 /*************************************/
-                add_action( 'init', 'waes_ajax_function' );
-                function waes_ajax_function() {
-                    add_action('wp_ajax_waes_load_sku', 'waes_load_sku');
-                }
+                add_action( 'wp_ajax_waes_load_sku', 'waes_load_sku' );
             }
         }
 
@@ -74,27 +88,52 @@ if ( in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins', g
  /*************************************/
 /* Functions */
 /*************************************/
-function waes_load_sku () {
+function waes_load_sku() {
+    // Check nonce for security
+    check_ajax_referer( 'waes_nonce', 'security' );
+
+    // Check user permissions
+    if ( ! current_user_can( 'edit_products' ) ) {
+        wp_send_json_error( array(
+            'message' => __( 'Você não tem permissão para executar esta ação.', 'waes' )
+        ) );
+    }
+
+    // Validate input
+    if ( ! isset( $_POST['newSKU'] ) ) {
+        wp_send_json_error( array(
+            'message' => __( 'Parâmetro SKU ausente.', 'waes' )
+        ) );
+    }
+
+    $new_sku = sanitize_text_field( wp_unslash( $_POST['newSKU'] ) );
+
+    // Return early if SKU is empty
+    if ( empty( $new_sku ) ) {
+        wp_send_json_success( array(
+            'valid'    => true,
+            'message'  => '',
+            'sku_list' => array()
+        ) );
+    }
+
     $valid = true;
     $message = __( 'Código de REFERÊNCIA válido.', 'waes' );
 
-    $new_sku = sanitize_text_field( $_POST['newSKU'] );
-
     $args = array(
-        'post_type' => 'product',
-        'meta_key' => '_sku',
-        'meta_query' => array(
-            'relation' => 'AND',
-                array(
-                    'key' => '_sku',
-                    'value' => $new_sku,
-                    'compare' => 'LIKE'
-                )
+        'post_type'      => 'product',
+        'meta_key'       => '_sku',
+        'meta_query'     => array(
+            array(
+                'key'     => '_sku',
+                'value'   => $new_sku,
+                'compare' => '='
+            )
         ),
-        'posts_per_page'   =>  10,
-        'post_status' => 'publish',
-        'orderby'     => 'title', 
-        'order'       => 'ASC'
+        'posts_per_page' => 50,
+        'post_status'    => 'publish',
+        'orderby'        => 'title',
+        'order'          => 'ASC'
     );
 
     $sku_list = array();
@@ -103,13 +142,15 @@ function waes_load_sku () {
     foreach ( $posts as $post ) {
         $meta = get_post_meta( $post->ID, '_sku', true );
         $sku_list[] = esc_html( $meta );
-        if ( strtolower( $new_sku ) == strtolower( $meta ) ) {
+        if ( strtolower( $new_sku ) === strtolower( $meta ) ) {
             $valid = false;
             $message = __( 'Código de REFERÊNCIA já existe. Não é permitido duplicar.', 'waes' );
         }
-    } 
-    $result = array( 'valid' => $valid, 'message' => $message, 'sku_list' => $sku_list );
+    }
 
-    echo json_encode( $result );
-    die();
+    wp_send_json_success( array(
+        'valid'    => $valid,
+        'message'  => $message,
+        'sku_list' => $sku_list
+    ) );
 }
